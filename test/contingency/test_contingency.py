@@ -445,6 +445,40 @@ def test_cause_element_index():
         check_cause_index(net, nminus1_cases)
 
 
+@pytest.mark.parametrize("contingency_function", ["sequential", "parallel"])
+def test_cause_index_not_own_outage(contingency_function):
+    """An element must never be reported as the cause of its own maximum loading (issue #3388).
+
+    In case14 the maximum loading of line 0 is caused by the outage of line 1, i.e. the second N-1 case. Before the
+    fix, the first case (line 0 itself out of service) was stored as the cause.
+    """
+    net = case14()
+    lines = net.line.index.values
+    nminus1_cases = {"line": {"index": lines}}
+    if contingency_function == "sequential":
+        res = run_contingency(net, nminus1_cases)["line"]
+    else:
+        res = run_contingency_parallel(net, nminus1_cases, n_procs=1)["line"]
+
+    for k, i in enumerate(lines):
+        assert not (res["cause_element"][k] == "line" and res["cause_index"][k] == i), f"line {i} is its own cause"
+
+    # compare the cause of every line with a plain loop over the outages
+    for k, check in enumerate(lines):
+        best_loading, best_cause = -1.0, -1
+        for outage in lines:
+            if outage == check:
+                continue
+            net.line.at[outage, "in_service"] = False
+            runpp(net)
+            loading = net.res_line.at[check, "loading_percent"]
+            net.line.at[outage, "in_service"] = True
+            if loading > best_loading:
+                best_loading, best_cause = loading, outage
+        assert res["cause_index"][k] == best_cause
+        assert np.isclose(res["max_loading_percent"][k], best_loading, rtol=0, atol=1e-6)
+
+
 def check_cause_index(net: pandapowerNet, nminus1_cases):
     """
     This is a not so efficient but very easy to understand auxiliary function to test the "cause element" feature

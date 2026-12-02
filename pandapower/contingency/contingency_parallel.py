@@ -97,7 +97,7 @@ def run_contingency_parallel(
             {
                 "causes_overloading": np.zeros_like(net[element].index.values, dtype=bool),
                 "cause_element": np.empty_like(net[element].index.values, dtype=object),
-                "cause_index": np.empty_like(net[element].index.values, dtype=np.int64),
+                "cause_index": np.full_like(net[element].index.values, -1, dtype=np.int64),
             }
         )
 
@@ -230,8 +230,13 @@ def _update_contingency_results_parallel(
                         ] = True
 
                     # Check if this contingency causes a new maximum loading
-                    current_max = contingency_results[element].get("max_loading_percent", np.full_like(val, -1.0))
-                    max_mask = val > current_max
+                    # only where the maximum itself is updated below; a maximum that is still NaN means nothing
+                    # is stored yet
+                    current_max = contingency_results[element].get(
+                        "max_loading_percent", np.full_like(val, np.nan, dtype=np.float64)
+                    )
+                    valid = (net[element]["in_service"].values if not parallel_results else True) & ~np.isnan(val)
+                    max_mask = valid & (np.isnan(current_max) | (val > current_max))
                     if np.any(max_mask):
                         contingency_results[element]["cause_index"][max_mask] = cause_index
                         contingency_results[element]["cause_element"][max_mask] = cause_element
