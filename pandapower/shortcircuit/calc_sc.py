@@ -8,7 +8,7 @@ from typing import Literal
 import numpy as np
 from scipy.sparse.linalg import factorized
 
-from pandapower.auxiliary import _add_auxiliary_elements, _add_ppc_options, _add_sc_options, _clean_up
+from pandapower.auxiliary import _add_ppc_options, _add_sc_options, _clean_up
 from pandapower.network import pandapowerNet
 from pandapower.pd2ppc_zero import _pd2ppc_zero
 from pandapower.pypower.idx_brch_sc import K_ST
@@ -243,7 +243,8 @@ def _calc_sc(net: pandapowerNet, bus):
 
     ppc = _copy_results_ppci_to_ppc(ppci, ppc, "sc")
     _extract_results(net, ppc, ppc_0=None, bus=bus)
-    _clean_up(net)
+    # calc_sc writes no res_gen, so only the auxiliary dcline gens themselves are removed
+    _clean_up(net, res=False)
 
     if "ybus_fact" in ppci["internal"]:
         # Delete factorization object
@@ -254,8 +255,7 @@ def _calc_sc_1ph(net: pandapowerNet, bus):
     """
     calculation method for single phase to ground short-circuit currents
     """
-    _add_auxiliary_elements(net)
-    # pos. seq bus impedance
+    # pos. seq bus impedance (_init_ppc adds the auxiliary elements, e.g. the dcline gens)
     ppc, ppci = _init_ppc(net)
     # Create k updated ppci
     ppci_bus = _get_is_ppci_bus(net, bus)
@@ -290,4 +290,5 @@ def _calc_sc_1ph(net: pandapowerNet, bus):
     ppc_0 = _copy_results_ppci_to_ppc(ppci_0, ppc_0, "sc")
     ppc = _copy_results_ppci_to_ppc(ppci, ppc, "sc")
     _extract_results(net, ppc, ppc_0, bus=bus)
-    _clean_up(net)
+    # calc_sc writes no res_gen, so only the auxiliary dcline gens themselves are removed
+    _clean_up(net, res=False)

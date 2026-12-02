@@ -6,12 +6,14 @@ import pytest
 
 from pandapower.create import (
     create_buses,
+    create_dcline,
     create_ext_grid,
     create_impedance,
     create_lines,
     create_sgen,
     create_transformer,
 )
+from pandapower.create.network_create import create_empty_network
 from pandapower.network import pandapowerNet
 from pandapower.shortcircuit.calc_sc import calc_sc
 from test.shortcircuit.test_meshing_detection import (
@@ -130,3 +132,34 @@ def test_iec60909_on_single_branch(tolerance, case, values):
 
 if __name__ == "__main__":
     pytest.main([__file__, "-xs"])
+
+
+@pytest.mark.parametrize("fault", ["3ph", "1ph"])
+def test_out_of_service_dcline(fault):
+    """An out-of-service dcline must not make calc_sc raise or leave auxiliary gens in net.gen (#3369, finding 6).
+
+    calc_sc wrote res_bus_sc and then failed in the clean-up, because it tried to drop the auxiliary dcline gens from
+    res_gen, which calc_sc does not write. The 1ph calculation also added the auxiliary gens twice.
+    """
+
+    def make_net(with_dcline):
+        net = create_empty_network()
+        b = create_buses(net, 3, vn_kv=110.0)
+        create_ext_grid(net, b[0], s_sc_max_mva=2750, rx_max=0.1, x0x_max=1.0, r0x0_max=0.1)
+        create_lines(net, [b[0], b[1]], [b[1], b[2]], 10.0, std_type="NA2XS2Y 1x240 RM/25 6/10 kV")
+        net.line["r0_ohm_per_km"] = 0.3
+        net.line["x0_ohm_per_km"] = 1.2
+        net.line["c0_nf_per_km"] = 5.0
+        if with_dcline:
+            create_dcline(
+                net, b[0], b[2], p_mw=10, loss_percent=1, loss_mw=0.1, vm_from_pu=1, vm_to_pu=1, in_service=False
+            )
+        return net
+
+    net = make_net(with_dcline=True)
+    calc_sc(net, fault=fault, case="max")
+    assert len(net.gen) == 0
+
+    control = make_net(with_dcline=False)
+    calc_sc(control, fault=fault, case="max")
+    assert np.allclose(net.res_bus_sc.ikss_ka.values, control.res_bus_sc.ikss_ka.values, rtol=0, atol=1e-9)
