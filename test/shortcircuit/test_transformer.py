@@ -1,6 +1,7 @@
 # Copyright (c) 2016-2026 by University of Kassel and Fraunhofer Institute for Energy Economics
 # and Energy System Technology (IEE), Kassel. All rights reserved.
 
+import numpy as np
 import pytest
 
 from pandapower.create import (
@@ -10,7 +11,9 @@ from pandapower.create import (
     create_switch,
     create_transformer_from_parameters,
 )
+from pandapower.create.network_create import create_empty_network
 from pandapower.network import pandapowerNet
+from pandapower.pypower.idx_brch_sc import IKSS_T, ITH_T
 from pandapower.shortcircuit.calc_sc import calc_sc
 
 
@@ -127,3 +130,26 @@ def test_min_10_trafo_2ph(net_transformer):
 
 if __name__ == "__main__":
     pytest.main([__file__, "-xs"])
+
+
+@pytest.mark.parametrize("fault", ["3ph", "2ph"])
+@pytest.mark.parametrize("case", ["max", "min"])
+def test_branch_ith_to_end_uses_to_end_base(fault, case):
+    """The to-end Ith of a branch must be converted with the to-end current base (issue #3369, finding 10).
+
+    The whole fault current at the LV bus passes the transformer, so the ratio Ith / Ik'' at the LV end of the
+    transformer must equal the ratio at the faulted bus. Before the fix the to-end Ith was divided by the from-end
+    base, which made it smaller by the voltage ratio (here 20/10 kV).
+    """
+    net = create_empty_network(sn_mva=1)
+    hv, lv = create_buses(net, 2, vn_kv=[20.0, 10.0])
+    create_ext_grid(net, hv, s_sc_max_mva=500, s_sc_min_mva=400, rx_max=0.1, rx_min=0.1)
+    create_transformer_from_parameters(
+        net, hv, lv, sn_mva=10, vn_hv_kv=20, vn_lv_kv=10, vk_percent=8, vkr_percent=0.5, pfe_kw=0, i0_percent=0
+    )
+    calc_sc(net, bus=lv, fault=fault, case=case, branch_results=True, ip=True, ith=True)
+
+    branch = net._ppc["branch"][0]
+    ratio_branch = branch[ITH_T].real / branch[IKSS_T].real
+    ratio_bus = net.res_bus_sc.at[lv, "ith_ka"] / net.res_bus_sc.at[lv, "ikss_ka"]
+    assert np.isclose(ratio_branch, ratio_bus, rtol=1e-6)
